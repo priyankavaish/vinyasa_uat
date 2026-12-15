@@ -10,7 +10,7 @@ import { getBooking, type Booking, type Lead } from "@/lib/store";
 import { getNotificationRouting } from "@/lib/notification-routing-store";
 import { recipientsForSource, type NotificationRecipients } from "@/lib/notification-routing";
 import { paymentEmailContent, failedBookingEmailContent, type PaymentReceipt } from "@/lib/payment-email-content";
-import { sendGmail, gmailAccountConfigured, type GmailAccount } from "@/lib/gmail-send";
+import { sendGmail, gmailAccountConfigured, GMAIL_SENDER, type GmailAccount } from "@/lib/gmail-send";
 import { SITE_ORIGIN } from "@/lib/site";
 export const EMAIL_CONFIG_KEY = "email-notifications:config";
 export type EmailKind = "lead" | "booking" | "booking-failed" | "booking-failed-customer" | "payment" | "payment-customer" | "payment-receipt" | "payment-receipt-customer";
@@ -103,8 +103,9 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
       ? (["stay-enquiry", "work-from-farm"].includes((entry as Lead).source) ? "bookings" : "ashram")
       : (eventSlug || ("type" in entry && entry.type === "stay") ? "bookings" : "ashram");
   const usingGmailApi = gmailAccountConfigured(gmailAccount);
-  const fallback = usingGmailApi ? null : await getEmailConfig();
-  const config = eventSlug && fallback?.sender.trim().toLowerCase() !== EVENT_PAYMENT_SENDER ? null : fallback;
+  // Event mail may only go out through the shared config when it sends as the event sender.
+  const usableConfig = (value: EmailConfig | null) => eventSlug && value?.sender.trim().toLowerCase() !== EVENT_PAYMENT_SENDER ? null : value;
+  const config = usingGmailApi ? null : usableConfig(await getEmailConfig());
   if (!usingGmailApi && !config) { state.state = "unconfigured"; state.error = "Email setup is required in Settings."; }
   else {
    let mail = messageFor(kind, entry, config?.siteUrl || SITE_ORIGIN, await bookingItemName(entry));
@@ -113,15 +114,14 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
      const details = entry as Booking | PaymentReceipt;
      mail = {...eventPaymentEmail(eventSettings, kind.startsWith("booking-failed") ? "failed" : "success", item, {reference:details.id,amount:details.amount}),replyTo:details.guestEmail || undefined};
    }
-   try {
-    // Stay/event bookings and stay/Work from Farm enquiries send as bookings.vinyasaearth@gmail.com;
-    // other enquiries send as vinyasa.ashram@gmail.com — each a real mailbox the team reads,
-    // via the Gmail API, so the sender is genuine and a guest's reply lands there directly.
-
+   // Stay/event bookings and stay/Work from Farm enquiries send as bookings.vinyasaearth@gmail.com;
+   // other enquiries send as vinyasa.ashram@gmail.com — each a real mailbox the team reads,
+   // via the Gmail API, so the sender is genuine and a guest's reply lands there directly.
+   const send = async (viaGmail: boolean, config: EmailConfig | null) => {
     if (kind.endsWith("customer")) {
       const email = (entry as Booking | PaymentReceipt).guestEmail;
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Customer email is missing.");
-      if (usingGmailApi) {
+      if (viaGmail) {
         await sendGmail(gmailAccount, { to: [email], subject: mail.subject, text: mail.text });
       } else if (config) {
         // The sender address (config.sender, e.g. bookings@vinyasa.earth) has no inbox of its
@@ -134,16 +134,36 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
         const replyTo = (isStay ? routing.stays?.to[0] : undefined) ?? routing.defaults.to[0] ?? config.sender;
         await sendAccountEmail(config, email, mail.subject, mail.text, replyTo, notificationKey);
       }
-    } else if (usingGmailApi) {
+    } else if (viaGmail) {
       const routing = await getNotificationRouting();
       const recipients = recipientsForSource(routing, kind === "lead" ? (entry as Lead).source : undefined);
       await sendGmail(gmailAccount, { to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, subject: mail.subject, text: mail.text, replyTo: mail.replyTo });
     } else if (config) {
       await sendNotificationEmail(config, mail.subject, mail.text, mail.replyTo, notificationKey, kind === "lead" ? (entry as Lead).source : undefined);
     }
+   };
+   let gmailError: unknown;
+   try {
+    try { await send(usingGmailApi, config); }
+    catch (error) {
+     if (!usingGmailApi) throw error;
+     // A revoked or expired Gmail token must not stop delivery: use the email provider saved in Settings.
+     gmailError = error;
+     console.error("[email] Gmail API send failed, trying the Settings email provider", { kind, entryId: entry.id, account: gmailAccount, error: error instanceof Error ? error.message : String(error) });
+     const backup = usableConfig(await getEmailConfig().catch(() => null));
+     if (!backup) throw error;
+     await send(false, backup);
+    }
     state.state = "sent";
    }
-   catch { state.state = "failed"; state.error = kind.endsWith("customer") && !(entry as Booking | PaymentReceipt).guestEmail ? "Customer email is missing from this payment. Admin delivery is tracked separately." : "Delivery failed. Check email settings and retry."; }
+   catch (error) {
+    console.error("[email] Delivery failed", { kind, entryId: entry.id, error: error instanceof Error ? error.message : String(error) });
+    const tokenExpired = [gmailError, error].some(item => item instanceof Error && item.message.startsWith("Gmail token refresh failed"));
+    state.state = "failed";
+    state.error = kind.endsWith("customer") && !(entry as Booking | PaymentReceipt).guestEmail ? "Customer email is missing from this payment. Admin delivery is tracked separately."
+     : tokenExpired ? "Gmail sender " + GMAIL_SENDER[gmailAccount] + " is disconnected (token expired or revoked). Reconnect it, then retry."
+     : "Delivery failed. Check email settings and retry.";
+   }
   }
   state.updatedAt = new Date().toISOString();
   await getDb().update(siteContent).set({ value: state, updatedAt: new Date() }).where(eq(siteContent.key, notificationKey));

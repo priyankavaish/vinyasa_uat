@@ -17,7 +17,7 @@ function refreshTokenFor(account: GmailAccount): string {
   return value;
 }
 
-const GMAIL_SENDER: Record<GmailAccount, string> = {
+export const GMAIL_SENDER: Record<GmailAccount, string> = {
   bookings: "bookings.vinyasaearth@gmail.com",
   ashram: "vinyasa.ashram@gmail.com",
 };
