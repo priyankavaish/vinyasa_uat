@@ -39,6 +39,8 @@ test("each Gmail mailbox sends with its own App Password and never as the other 
   const state=await stateOf(entry);
   assert.equal(state.state,"failed");
   assert.match(state.error,/vinyasa\.ashram@gmail\.com is not connected/);
+  assert.equal(state.name,"Test Guest");
+  assert.equal(state.email,"guest@example.test");
   assert.equal(sent.length,0);
  });
  await t.test("the ashram App Password saved in Settings sends ashram enquiries from the ashram inbox",async()=>{

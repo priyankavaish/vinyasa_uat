@@ -35,8 +35,8 @@ function artistBookingLink(approval: ArtistApproval, origin: string) {
   return url.toString();
 }
 
-async function mail(id:string,to:string,subject:string,body:string){
- const key="artist-escape:mail:"+id;const previous=await read<ArtistMail>(key);if(previous?.state==="sent")return previous;
+async function mail(id:string,to:string,subject:string,body:string,resend=false){
+ const key="artist-escape:mail:"+id;const previous=await read<ArtistMail>(key);if(previous?.state==="sent"&&!resend)return previous;
  const entry:ArtistMail={id,to,subject,body,state:"preview",updatedAt:new Date().toISOString()};
  if(process.env.ARTIST_ESCAPE_EMAIL_MODE!=="preview")try{
   if(gmailAccountConfigured("ashram"))await sendGmail("ashram",{to:[to],subject,text:body});
@@ -88,7 +88,8 @@ export async function rejectArtist(id: string, admin: string, remark: string) {
   return result;
 }
 
-export async function approveArtist(id:string,admin:string,origin:string){
+/** Approves an application (or reuses its current approval) and emails the booking link. `resend` sends it again even after a successful delivery. */
+export async function approveArtist(id:string,admin:string,origin:string,resend=false){
  assertArtistEscapeAvailable();const [lead]=await getDb().select().from(leads).where(eq(leads.id,id)).limit(1);if(!lead||lead.source!=="artist-escape")throw new Error("Artist Escape application not found.");
  if (await getArtistRejection(id)) throw new Error("This application has been rejected.");
  let a=await read<ArtistApproval>(approvalKey(id));if(a?.bookingId){const b=await getBooking(a.bookingId);if(b?.status==="paid")throw new Error("This application already has a confirmed booking.");}
@@ -111,7 +112,7 @@ export async function approveArtist(id:string,admin:string,origin:string){
  const details = stay && price
    ? "Your dorm stay is held from " + stay.arrival + " to " + addArtistDays(stay.arrival, stay.weeks * 7) + " (checkout). Pay INR " + price.deposit.totalAmount.toFixed(2) + " online to confirm. The remaining INR " + price.dueOnArrival.toFixed(2) + " is due on arrival."
    : "Choose your dorm, available dates and stay plan, then complete payment. Approval does not reserve a bed.";
- const delivered=await mail("approval:"+id+":"+a.issuedAt,lead.email,"Your Artist Escape application is approved",`Hello ${lead.name},\n\nYour Artist Escape application has been approved!\n${details}\n\n${link}\n\nThree meals daily included.\nLink expires ${new Date(a.expiresAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST.\n\nVinyasa Earth`);
+ const delivered=await mail("approval:"+id+":"+a.issuedAt,lead.email,"Your Artist Escape application is approved",`Hello ${lead.name},\n\nYour Artist Escape application has been approved!\n${details}\n\n${link}\n\nThree meals daily included.\nLink expires ${new Date(a.expiresAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST.\n\nVinyasa Earth`,resend);
  a.emailState=delivered.state;a.error=delivered.error;await save(approvalKey(id),a);return approvalDetails(id,origin);
 }
 export async function authorizedArtist(value:string){

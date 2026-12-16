@@ -35,7 +35,7 @@ export default function ArtistEscapeReview({ leadId, onStatusChange }: { leadId:
     return () => controller.abort();
   }, [endpoint]);
 
-  async function submit(action: "approve" | "reject", rejectionRemark = remark) {
+  async function submit(action: "approve" | "resend-approval" | "reject", rejectionRemark = remark) {
     setBusy(true);
     setError("");
     try {
@@ -47,8 +47,8 @@ export default function ArtistEscapeReview({ leadId, onStatusChange }: { leadId:
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setReview(data);
-      onStatusChange(action === "approve" ? "Approved" : "Rejected");
-      if (action === "approve" && data.approval?.emailState === "sent") setShowApprovalConfirmation(true);
+      onStatusChange(action === "reject" ? "Rejected" : "Approved");
+      if (action !== "reject" && data.approval?.emailState === "sent") setShowApprovalConfirmation(true);
       setShowReject(false);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save application review.");
@@ -101,9 +101,13 @@ export default function ArtistEscapeReview({ leadId, onStatusChange }: { leadId:
           <p>{approval.emailState === "sent" ? "Booking link email sent." : approval.emailState === "preview" ? "Email in preview mode." : "Booking link email has not been sent."}</p>
           {approval.error && <p role="alert" className="text-red-700">{approval.error}</p>}
           {!expired && <a className="text-accent underline" href={approval.link} target="_blank" rel="noopener noreferrer">Open dorm booking link</a>}
-          {(expired || approval.emailState !== "sent") && (
+          {(expired || approval.emailState !== "sent") ? (
             <button type="button" className="btn border border-line" disabled={busy} onClick={() => void submit("approve")}>
               {expired ? "Send new booking link" : "Retry email"}
+            </button>
+          ) : (
+            <button type="button" className="btn border border-line" disabled={busy} onClick={() => void submit("resend-approval")}>
+              Resend email
             </button>
           )}
         </>

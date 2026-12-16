@@ -10,6 +10,7 @@ export const maxDuration = 60;
 type Context = { params: Promise<{ id: string }> };
 const reviewSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve") }),
+  z.object({ action: z.literal("resend-approval") }),
   z.object({ action: z.literal("reject"), remark: z.string().trim().min(1, "Enter a rejection remark.").max(2000) }),
 ]);
 
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest, { params }: Context) {
         const rejection = await rejectArtist(id, admin.email, result.data.remark);
         return NextResponse.json({ approval: null, rejection });
       }
-      const approval = await approveArtist(id, admin.email, req.nextUrl.origin);
+      const approval = await approveArtist(id, admin.email, req.nextUrl.origin, result.data.action === "resend-approval");
       return NextResponse.json({ approval, rejection: null });
     });
   } catch (error) {

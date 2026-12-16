@@ -5,7 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import nodemailer from "nodemailer";
 import { eq, inArray, like, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { siteContent, leads } from "@/lib/db/schema";
+import { siteContent, leads, bookings } from "@/lib/db/schema";
 import { getBooking, type Booking, type Lead } from "@/lib/store";
 import { getNotificationRouting } from "@/lib/notification-routing-store";
 import { recipientsForSource, type NotificationRecipients } from "@/lib/notification-routing";
@@ -199,7 +199,25 @@ export async function retryNotification(kind: EmailKind, id: string) {
  if (!entry) throw new Error("Entry no longer exists.");
  await notifyEntry(kind, kind === "lead" ? { ...entry, createdAt: (entry as typeof leads.$inferSelect).createdAt.toISOString() } as Lead : entry as Booking);
 }
-export async function listEmailStates(kinds?: EmailKind[]) {
- const rows = await getDb().select().from(siteContent).where(like(siteContent.key, "notification:%"));
- return rows.map(row => row.value as EmailState).filter(row => !kinds || kinds.includes(row.kind)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export type EmailStateWithContact = EmailState & { name?: string; email?: string };
+/** Delivery states, each with the name and email of the person the entry belongs to. */
+export async function listEmailStates(kinds?: EmailKind[]): Promise<EmailStateWithContact[]> {
+ const db = getDb();
+ const rows = await db.select().from(siteContent).where(like(siteContent.key, "notification:%"));
+ const states = rows.map(row => row.value as EmailState).filter(row => !kinds || kinds.includes(row.kind)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+ const idsFor = (test: (kind: EmailKind) => boolean) => [...new Set(states.filter(state => test(state.kind)).map(state => state.entryId))];
+ const leadIds = idsFor(kind => kind === "lead");
+ const bookingIds = idsFor(kind => kind !== "lead" && !kind.startsWith("payment-receipt")).filter(id => /^[0-9a-f-]{36}$/i.test(id));
+ const receiptKeys = idsFor(kind => kind.startsWith("payment-receipt")).map(id => "payment-receipt:" + id);
+ const contacts = new Map<string, { name: string; email: string }>();
+ try {
+  const [leadRows, bookingRows, receiptRows] = await Promise.all([
+   leadIds.length ? db.select({ id: leads.id, name: leads.name, email: leads.email }).from(leads).where(inArray(leads.id, leadIds)) : [],
+   bookingIds.length ? db.select({ id: bookings.id, name: bookings.guestName, email: bookings.guestEmail }).from(bookings).where(inArray(bookings.id, bookingIds)) : [],
+   receiptKeys.length ? db.select().from(siteContent).where(inArray(siteContent.key, receiptKeys)) : [],
+  ]);
+  for (const row of [...leadRows, ...bookingRows]) contacts.set(row.id, { name: row.name, email: row.email });
+  for (const row of receiptRows) { const receipt = row.value as PaymentReceipt; contacts.set(receipt.id, { name: receipt.guestName, email: receipt.guestEmail }); }
+ } catch (error) { console.error("[email] Could not load contact details for notifications", error instanceof Error ? error.message : error); }
+ return states.map(state => ({ ...state, ...contacts.get(state.entryId) }));
 }
