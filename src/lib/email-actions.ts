@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { getSessionUser } from "@/lib/auth-server";
 import { getDb } from "@/lib/db";
 import { siteContent } from "@/lib/db/schema";
-import { EMAIL_CONFIG_KEY, encryptEmailSecret, getEmailConfig, retryNotification, sendNotificationEmail, type EmailKind } from "@/lib/email-notifications";
+import { EMAIL_CONFIG_KEY, encryptEmailSecret, gmailAppPasswordKey, getEmailConfig, retryNotification, sendNotificationEmail, type EmailKind } from "@/lib/email-notifications";
 async function requireAdmin() { if (!await getSessionUser()) throw new Error("Unauthorized"); }
 const configSchema = z.object({ siteUrl: z.string().trim().url().refine(value => { const url = new URL(value); return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)); }, "Use HTTPS for the live website.").transform(value => new URL(value).origin), provider: z.enum(["gmail", "smtp", "resend"]), sender: z.string().trim().email().max(150), host: z.string().trim().max(250), port: z.coerce.number().int().min(1).max(65535), user: z.string().trim().max(150), secret: z.string().trim().max(1000) });
 export async function saveEmailSettings(form: FormData) {
@@ -23,6 +23,8 @@ export async function saveEmailSettings(form: FormData) {
   if (!secret) return { ok: false, message: data.provider === "resend" ? "Enter your Resend API key." : "Enter your email App Password." };
   const value = { ...data, secret: encryptEmailSecret(data.provider === "gmail" ? secret.replace(/\s/g, "") : secret) };
   await getDb().insert(siteContent).values({ key: EMAIL_CONFIG_KEY, value }).onConflictDoUpdate({ target: siteContent.key, set: { value, updatedAt: new Date() } });
+  // Also keep the App Password under its own mailbox, so connecting the other mailbox later keeps this one working.
+  if (data.provider === "gmail") await getDb().insert(siteContent).values({ key: gmailAppPasswordKey(data.sender), value }).onConflictDoUpdate({ target: siteContent.key, set: { value, updatedAt: new Date() } });
   revalidatePath("/admin/settings");
   return { ok: true, message: "Saved. Send a test email to verify delivery." };
  } catch { return { ok: false, message: "Could not save email settings. Check the server configuration." }; }

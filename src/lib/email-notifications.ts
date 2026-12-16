@@ -3,7 +3,7 @@ import { loadEventPaymentSettings } from "@/lib/admin/event-payment-store";
 import { eventPaymentEmail, EVENT_PAYMENT_SENDER } from "@/lib/event-payment-settings";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import nodemailer from "nodemailer";
-import { eq, like, sql } from "drizzle-orm";
+import { eq, inArray, like, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { siteContent, leads } from "@/lib/db/schema";
 import { getBooking, type Booking, type Lead } from "@/lib/store";
@@ -11,6 +11,7 @@ import { getNotificationRouting } from "@/lib/notification-routing-store";
 import { recipientsForSource, type NotificationRecipients } from "@/lib/notification-routing";
 import { paymentEmailContent, failedBookingEmailContent, type PaymentReceipt } from "@/lib/payment-email-content";
 import { sendGmail, gmailAccountConfigured, GMAIL_SENDER, type GmailAccount } from "@/lib/gmail-send";
+import { sendGmailSmtp } from "@/lib/gmail-smtp";
 import { SITE_ORIGIN } from "@/lib/site";
 export const EMAIL_CONFIG_KEY = "email-notifications:config";
 export type EmailKind = "lead" | "booking" | "booking-failed" | "booking-failed-customer" | "payment" | "payment-customer" | "payment-receipt" | "payment-receipt-customer";
@@ -38,6 +39,28 @@ export async function getEmailConfig(): Promise<EmailConfig | null> {
  if (process.env.SMTP_USER && process.env.SMTP_PASSWORD) return { provider: process.env.SMTP_HOST ? "smtp" : "gmail", sender: process.env.EMAIL_FROM || process.env.SMTP_USER, host: process.env.SMTP_HOST || "smtp.gmail.com", port: Number(process.env.SMTP_PORT || 465), user: process.env.SMTP_USER, secret: process.env.SMTP_PASSWORD };
  return null;
 }
+// Each Gmail mailbox keeps its own App Password, so saving one mailbox in Settings never replaces the other.
+export const gmailAppPasswordKey = (sender: string) => "email-notifications:gmail-app:" + sender.trim().toLowerCase();
+export async function gmailAppPassword(account: GmailAccount): Promise<string | undefined> {
+ const sender = GMAIL_SENDER[account];
+ const keys = [gmailAppPasswordKey(sender), EMAIL_CONFIG_KEY];
+ const rows = await getDb().select().from(siteContent).where(inArray(siteContent.key, keys));
+ for (const key of keys) {
+  const value = rows.find(row => row.key === key)?.value as EmailConfig | undefined;
+  if (value?.provider === "gmail" && value.sender.trim().toLowerCase() === sender && value.secret) return decryptEmailSecret(value.secret);
+ }
+ return (account === "ashram" ? process.env.GMAIL_ASHRAM_APP_PASSWORD : process.env.GMAIL_BOOKINGS_APP_PASSWORD) || undefined;
+}
+/** Sends as the mailbox itself: its App Password first, then its Gmail API connection. */
+async function sendFromMailbox(account: GmailAccount, appPassword: string | undefined, options: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; replyTo?: string }) {
+ if (!appPassword) return sendGmail(account, options);
+ try { await sendGmailSmtp({ user: GMAIL_SENDER[account], pass: appPassword, from: GMAIL_SENDER[account], ...options }); }
+ catch (error) {
+  if (!gmailAccountConfigured(account)) throw error;
+  console.error("[email] Gmail App Password send failed, trying the Gmail API", { account, error: error instanceof Error ? error.message : String(error) });
+  await sendGmail(account, options);
+ }
+}
 export async function getEmailSummary() {
  try { const [config,routing] = await Promise.all([getEmailConfig(),getNotificationRouting()]); return { configured: !!config, recipient: routing.defaults.to.join(", "), provider: config?.provider || "gmail", sender: config?.sender || "", host: config?.host || "", port: config?.port || 587, user: config?.user || "", siteUrl: config?.siteUrl || "" }; }
  catch { return { configured: false, recipient: "", provider: "gmail", sender: "", host: "", port: 587, user: "", siteUrl: "" }; }
@@ -48,8 +71,9 @@ async function sendEmail(config: EmailConfig, recipients: NotificationRecipients
   if (!response.ok) throw new Error("Email provider rejected the message. Check sender verification and credentials.");
   return;
  }
+ if (config.provider === "gmail") return sendGmailSmtp({ user: config.user || config.sender, pass: config.secret, from: config.sender, to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, replyTo, subject, text });
  const transport = nodemailer.createTransport({
-  ...(config.provider === "gmail" ? { service: "gmail" } : { host: config.host, port: config.port, secure: config.port === 465, requireTLS: true }),
+  host: config.host, port: config.port, secure: config.port === 465, requireTLS: true,
   auth: { user: config.user, pass: config.secret }, connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 10000,
   disableFileAccess: true, disableUrlAccess: true,
  });
@@ -102,7 +126,8 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
     const gmailAccount: GmailAccount = kind === "lead"
       ? (["stay-enquiry", "work-from-farm"].includes((entry as Lead).source) ? "bookings" : "ashram")
       : (eventSlug || ("type" in entry && entry.type === "stay") ? "bookings" : "ashram");
-  const usingGmailApi = gmailAccountConfigured(gmailAccount);
+  const appPassword = await gmailAppPassword(gmailAccount).catch(() => undefined);
+  const usingGmailApi = !!appPassword || gmailAccountConfigured(gmailAccount);
   // Event mail may only go out through the shared config when it sends as the event sender.
   const usableConfig = (value: EmailConfig | null) => eventSlug && value?.sender.trim().toLowerCase() !== EVENT_PAYMENT_SENDER ? null : value;
   const config = usingGmailApi ? null : usableConfig(await getEmailConfig());
@@ -122,7 +147,7 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
       const email = (entry as Booking | PaymentReceipt).guestEmail;
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Customer email is missing.");
       if (viaGmail) {
-        await sendGmail(gmailAccount, { to: [email], subject: mail.subject, text: mail.text });
+        await sendFromMailbox(gmailAccount, appPassword, { to: [email], subject: mail.subject, text: mail.text });
       } else if (config) {
         // The sender address (config.sender, e.g. bookings@vinyasa.earth) has no inbox of its
         // own — Resend can only send from a domain address, it can't receive. Route a guest's
@@ -137,7 +162,7 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
     } else if (viaGmail) {
       const routing = await getNotificationRouting();
       const recipients = recipientsForSource(routing, kind === "lead" ? (entry as Lead).source : undefined);
-      await sendGmail(gmailAccount, { to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, subject: mail.subject, text: mail.text, replyTo: mail.replyTo });
+      await sendFromMailbox(gmailAccount, appPassword, { to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, subject: mail.subject, text: mail.text, replyTo: mail.replyTo });
     } else if (config) {
       await sendNotificationEmail(config, mail.subject, mail.text, mail.replyTo, notificationKey, kind === "lead" ? (entry as Lead).source : undefined);
     }
@@ -147,21 +172,23 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
     try { await send(usingGmailApi, config); }
     catch (error) {
      if (!usingGmailApi) throw error;
-     // A revoked or expired Gmail token must not stop delivery: use the email provider saved in Settings.
+     // The mailbox could not send: use a non-Gmail provider saved in Settings, if any. Another
+     // Gmail mailbox is never used, so booking mail only ever leaves from the bookings inbox.
      gmailError = error;
-     console.error("[email] Gmail API send failed, trying the Settings email provider", { kind, entryId: entry.id, account: gmailAccount, error: error instanceof Error ? error.message : String(error) });
+     console.error("[email] Mailbox send failed, trying the Settings email provider", { kind, entryId: entry.id, account: gmailAccount, error: error instanceof Error ? error.message : String(error) });
      const backup = usableConfig(await getEmailConfig().catch(() => null));
-     if (!backup) throw error;
+     if (!backup || backup.provider === "gmail") throw error;
      await send(false, backup);
     }
     state.state = "sent";
    }
    catch (error) {
     console.error("[email] Delivery failed", { kind, entryId: entry.id, error: error instanceof Error ? error.message : String(error) });
-    const tokenExpired = [gmailError, error].some(item => item instanceof Error && item.message.startsWith("Gmail token refresh failed"));
+    const failedWith = (prefix: string) => [gmailError, error].some(item => item instanceof Error && item.message.startsWith(prefix));
     state.state = "failed";
     state.error = kind.endsWith("customer") && !(entry as Booking | PaymentReceipt).guestEmail ? "Customer email is missing from this payment. Admin delivery is tracked separately."
-     : tokenExpired ? "Gmail sender " + GMAIL_SENDER[gmailAccount] + " is disconnected (token expired or revoked). Reconnect it, then retry."
+     : failedWith("Gmail SMTP 535") ? "Google rejected the App Password for " + GMAIL_SENDER[gmailAccount] + ". Create a new App Password, save it in Settings for that address, then retry."
+     : failedWith("Gmail token refresh failed") || failedWith("Gmail API is not configured") ? "Gmail sender " + GMAIL_SENDER[gmailAccount] + " is not connected. Save its App Password in Settings, then retry."
      : "Delivery failed. Check email settings and retry.";
    }
   }

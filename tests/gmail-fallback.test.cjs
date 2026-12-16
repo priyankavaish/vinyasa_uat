@@ -12,8 +12,9 @@ process.env.GMAIL_OAUTH_CLIENT_SECRET="test-secret";
 process.env.GMAIL_ASHRAM_REFRESH_TOKEN="revoked-token";
 process.env.GMAIL_BOOKINGS_REFRESH_TOKEN="revoked-token";
 const sent=[];
-require("nodemailer").createTransport=()=>({sendMail:async mail=>{sent.push(mail);return {accepted:mail.to};},close(){}});
-// Google rejects the stored refresh token, as it does once a token is expired or revoked.
+const logins=[];
+require("nodemailer").createTransport=options=>{logins.push(options.auth.user);return {sendMail:async mail=>{sent.push(mail);return {accepted:mail.to};},close(){}};};
+// Google rejects the stored refresh tokens, as it does once a Gmail password changes.
 globalThis.fetch=async url=>{
  if(String(url).startsWith("https://oauth2.googleapis.com/token"))return new Response(JSON.stringify({error:"invalid_grant",error_description:"Token has been expired or revoked."}),{status:400});
  throw new Error("Unexpected request: "+url);
@@ -21,30 +22,60 @@ globalThis.fetch=async url=>{
 const {getDb}=require("../src/lib/db");
 const {siteContent}=require("../src/lib/db/schema");
 const {migrate}=require("drizzle-orm/pglite/migrator");
-const {encryptEmailSecret,notifyEntry,listEmailStates,EMAIL_CONFIG_KEY}=require("../src/lib/email-notifications");
+const {encryptEmailSecret,notifyEntry,listEmailStates,EMAIL_CONFIG_KEY,gmailAppPasswordKey}=require("../src/lib/email-notifications");
 const {createLead}=require("../src/lib/store");
 const db=getDb();
-async function lead(){return createLead({source:"artist-escape",name:"Test Guest",email:"guest@example.test",phone:"+919876543210",message:"Application"});}
+async function save(key,value){await db.insert(siteContent).values({key,value}).onConflictDoUpdate({target:siteContent.key,set:{value,updatedAt:new Date()}});}
+async function lead(source="artist-escape"){return createLead({source,name:"Test Guest",email:"guest@example.test",phone:"+919876543210",message:"Application"});}
+async function stateOf(entry){return (await listEmailStates(["lead"])).find(item=>item.entryId===entry.id);}
+const gmail=sender=>({provider:"gmail",sender,host:"",port:465,user:sender,secret:encryptEmailSecret("abcd efgh ijkl mnop")});
 
-test("an expired Gmail token falls back to the Settings provider and names the mailbox when it cannot",async t=>{
+test("each Gmail mailbox sends with its own App Password and never as the other mailbox",async t=>{
  t.after(async()=>{await db.$client.close();});
  await migrate(db,{migrationsFolder:"./drizzle"});
- await t.test("without a Settings provider the admin sees which Gmail sender to reconnect",async()=>{
+ await t.test("without an App Password the admin sees which mailbox to connect",async()=>{
   const entry=await lead();
   await notifyEntry("lead",entry);
-  const state=(await listEmailStates(["lead"])).find(item=>item.entryId===entry.id);
+  const state=await stateOf(entry);
   assert.equal(state.state,"failed");
-  assert.match(state.error,/vinyasa\.ashram@gmail\.com is disconnected/);
+  assert.match(state.error,/vinyasa\.ashram@gmail\.com is not connected/);
   assert.equal(sent.length,0);
  });
- await t.test("with a Settings provider the enquiry is still delivered",async()=>{
-  await db.insert(siteContent).values({key:EMAIL_CONFIG_KEY,value:{provider:"smtp",sender:"website@example.test",host:"smtp.example.test",port:465,user:"website",secret:encryptEmailSecret("test-only-secret")}});
+ await t.test("the ashram App Password saved in Settings sends ashram enquiries from the ashram inbox",async()=>{
+  await save(EMAIL_CONFIG_KEY,gmail("vinyasa.ashram@gmail.com"));
   const entry=await lead();
   await notifyEntry("lead",entry);
-  const state=(await listEmailStates(["lead"])).find(item=>item.entryId===entry.id);
-  assert.equal(state.state,"sent");
-  assert.equal(sent.length,1);
+  assert.equal((await stateOf(entry)).state,"sent");
+  assert.deepEqual(logins,["vinyasa.ashram@gmail.com"]);
+  assert.equal(sent[0].from.address,"vinyasa.ashram@gmail.com");
   assert.equal(sent[0].replyTo,"guest@example.test");
-  assert.match(sent[0].text,new RegExp(entry.id));
+ });
+ await t.test("a stay enquiry is not sent from the ashram mailbox",async()=>{
+  const entry=await lead("stay-enquiry");
+  await notifyEntry("lead",entry);
+  const state=await stateOf(entry);
+  assert.equal(state.state,"failed");
+  assert.match(state.error,/bookings\.vinyasaearth@gmail\.com is not connected/);
+  assert.equal(sent.length,1);
+ });
+ await t.test("connecting the bookings mailbox keeps the ashram mailbox working",async()=>{
+  await save(gmailAppPasswordKey("vinyasa.ashram@gmail.com"),gmail("vinyasa.ashram@gmail.com"));
+  await save(EMAIL_CONFIG_KEY,gmail("bookings.vinyasaearth@gmail.com"));
+  await save(gmailAppPasswordKey("bookings.vinyasaearth@gmail.com"),gmail("bookings.vinyasaearth@gmail.com"));
+  const stay=await lead("stay-enquiry");
+  const ashram=await lead("volunteer");
+  await notifyEntry("lead",stay);
+  await notifyEntry("lead",ashram);
+  assert.equal((await stateOf(stay)).state,"sent");
+  assert.equal((await stateOf(ashram)).state,"sent");
+  assert.deepEqual(logins.slice(1),["bookings.vinyasaearth@gmail.com","vinyasa.ashram@gmail.com"]);
+ });
+ await t.test("a non-Gmail provider in Settings still delivers when the mailbox cannot",async()=>{
+  await db.delete(siteContent).where(require("drizzle-orm").like(siteContent.key,"email-notifications:%"));
+  await save(EMAIL_CONFIG_KEY,{provider:"smtp",sender:"website@example.test",host:"smtp.example.test",port:465,user:"website",secret:encryptEmailSecret("test-only-secret")});
+  const entry=await lead();
+  await notifyEntry("lead",entry);
+  assert.equal((await stateOf(entry)).state,"sent");
+  assert.equal(logins.at(-1),"website");
  });
 });
