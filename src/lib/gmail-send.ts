@@ -54,7 +54,37 @@ function base64url(input: string): string {
   return Buffer.from(input, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export async function sendGmail(account: GmailAccount, options: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; replyTo?: string }): Promise<void> {
+type GmailMessage = { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; replyTo?: string };
+
+function oauthConfigured(account: GmailAccount): boolean {
+  return !!(process.env.GMAIL_OAUTH_CLIENT_ID && process.env.GMAIL_OAUTH_CLIENT_SECRET && (account === "ashram" ? process.env.GMAIL_ASHRAM_REFRESH_TOKEN : process.env.GMAIL_BOOKINGS_REFRESH_TOKEN));
+}
+
+async function appPasswordFor(account: GmailAccount): Promise<string | undefined> {
+  try { const { gmailAppPassword } = await import("@/lib/email-notifications"); return await gmailAppPassword(account); }
+  catch { return (account === "ashram" ? process.env.GMAIL_ASHRAM_APP_PASSWORD : process.env.GMAIL_BOOKINGS_APP_PASSWORD) || undefined; }
+}
+
+/**
+ * Sends as the mailbox itself. Its Google App Password (saved in Admin → Settings) comes first,
+ * because OAuth tokens stop working whenever the Gmail password changes; the Gmail API is the backup.
+ */
+export async function sendGmail(account: GmailAccount, options: GmailMessage): Promise<void> {
+  const appPassword = await appPasswordFor(account);
+  if (appPassword) {
+    try {
+      const { sendGmailSmtp } = await import("@/lib/gmail-smtp");
+      await sendGmailSmtp({ user: GMAIL_SENDER[account], pass: appPassword, from: GMAIL_SENDER[account], ...options });
+      return;
+    } catch (error) {
+      if (!oauthConfigured(account)) throw error;
+      console.error("[email] Gmail App Password send failed, trying the Gmail API", { account, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return sendGmailApi(account, options);
+}
+
+async function sendGmailApi(account: GmailAccount, options: GmailMessage): Promise<void> {
   const sender = GMAIL_SENDER[account];
   const headers = [
     `From: "Vinyasa Earth" <${sender}>`,
@@ -79,9 +109,11 @@ export async function sendGmail(account: GmailAccount, options: { to: string[]; 
 
 /** Check the sender connection without sending an email or exposing its access token. */
 export async function gmailSenderReady(account: GmailAccount): Promise<boolean> {
+  if (await appPasswordFor(account)) return true;
   try { await accessTokenFor(account); return true; } catch { return false; }
 }
 
+/** True when the mailbox has a way to send. An App Password saved only in Settings is checked when sending. */
 export function gmailAccountConfigured(account: GmailAccount): boolean {
-  return !!(process.env.GMAIL_OAUTH_CLIENT_ID && process.env.GMAIL_OAUTH_CLIENT_SECRET && (account === "ashram" ? process.env.GMAIL_ASHRAM_REFRESH_TOKEN : process.env.GMAIL_BOOKINGS_REFRESH_TOKEN));
+  return oauthConfigured(account) || !!(account === "ashram" ? process.env.GMAIL_ASHRAM_APP_PASSWORD : process.env.GMAIL_BOOKINGS_APP_PASSWORD);
 }

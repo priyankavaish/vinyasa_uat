@@ -70,6 +70,14 @@ test("each Gmail mailbox sends with its own App Password and never as the other 
   assert.equal((await stateOf(ashram)).state,"sent");
   assert.deepEqual(logins.slice(1),["bookings.vinyasaearth@gmail.com","vinyasa.ashram@gmail.com"]);
  });
+ await t.test("direct Gmail sends (Artist Escape, event payments) use the mailbox App Password",async()=>{
+  const {sendGmail}=require("../src/lib/gmail-send");
+  const before=sent.length;
+  await sendGmail("ashram",{to:["artist@example.test"],subject:"Booking link",text:"Your link"});
+  assert.equal(sent.length,before+1);
+  assert.equal(logins.at(-1),"vinyasa.ashram@gmail.com");
+  assert.deepEqual(sent.at(-1).to,["artist@example.test"]);
+ });
  await t.test("a non-Gmail provider in Settings still delivers when the mailbox cannot",async()=>{
   await db.delete(siteContent).where(require("drizzle-orm").like(siteContent.key,"email-notifications:%"));
   await save(EMAIL_CONFIG_KEY,{provider:"smtp",sender:"website@example.test",host:"smtp.example.test",port:465,user:"website",secret:encryptEmailSecret("test-only-secret")});

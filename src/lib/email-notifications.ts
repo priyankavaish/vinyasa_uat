@@ -51,16 +51,6 @@ export async function gmailAppPassword(account: GmailAccount): Promise<string | 
  }
  return (account === "ashram" ? process.env.GMAIL_ASHRAM_APP_PASSWORD : process.env.GMAIL_BOOKINGS_APP_PASSWORD) || undefined;
 }
-/** Sends as the mailbox itself: its App Password first, then its Gmail API connection. */
-async function sendFromMailbox(account: GmailAccount, appPassword: string | undefined, options: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; replyTo?: string }) {
- if (!appPassword) return sendGmail(account, options);
- try { await sendGmailSmtp({ user: GMAIL_SENDER[account], pass: appPassword, from: GMAIL_SENDER[account], ...options }); }
- catch (error) {
-  if (!gmailAccountConfigured(account)) throw error;
-  console.error("[email] Gmail App Password send failed, trying the Gmail API", { account, error: error instanceof Error ? error.message : String(error) });
-  await sendGmail(account, options);
- }
-}
 export async function getEmailSummary() {
  try { const [config,routing] = await Promise.all([getEmailConfig(),getNotificationRouting()]); return { configured: !!config, recipient: routing.defaults.to.join(", "), provider: config?.provider || "gmail", sender: config?.sender || "", host: config?.host || "", port: config?.port || 587, user: config?.user || "", siteUrl: config?.siteUrl || "" }; }
  catch { return { configured: false, recipient: "", provider: "gmail", sender: "", host: "", port: 587, user: "", siteUrl: "" }; }
@@ -147,7 +137,7 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
       const email = (entry as Booking | PaymentReceipt).guestEmail;
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Customer email is missing.");
       if (viaGmail) {
-        await sendFromMailbox(gmailAccount, appPassword, { to: [email], subject: mail.subject, text: mail.text });
+        await sendGmail(gmailAccount, { to: [email], subject: mail.subject, text: mail.text });
       } else if (config) {
         // The sender address (config.sender, e.g. bookings@vinyasa.earth) has no inbox of its
         // own — Resend can only send from a domain address, it can't receive. Route a guest's
@@ -162,7 +152,7 @@ async function deliverNotification(kind: EmailKind, entry: EmailEntry) {
     } else if (viaGmail) {
       const routing = await getNotificationRouting();
       const recipients = recipientsForSource(routing, kind === "lead" ? (entry as Lead).source : undefined);
-      await sendFromMailbox(gmailAccount, appPassword, { to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, subject: mail.subject, text: mail.text, replyTo: mail.replyTo });
+      await sendGmail(gmailAccount, { to: recipients.to, cc: recipients.cc, bcc: recipients.bcc, subject: mail.subject, text: mail.text, replyTo: mail.replyTo });
     } else if (config) {
       await sendNotificationEmail(config, mail.subject, mail.text, mail.replyTo, notificationKey, kind === "lead" ? (entry as Lead).source : undefined);
     }
