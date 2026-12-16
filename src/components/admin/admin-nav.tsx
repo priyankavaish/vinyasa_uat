@@ -14,6 +14,7 @@ const LINKS = [
   { href: "/admin/availability", label: "Availability" },
   { href: "/admin/offers", label: "Coupons" },
   { href: "/admin/events", label: "Events" },
+  { href: "/admin/resident-artists", label: "Resident Artists" },
   { href: "/admin/pages", label: "Manage Pages" },
   { href: "/admin/payment-buttons", label: "Payment buttons" },
   { href: "/admin/users", label: "Users" },

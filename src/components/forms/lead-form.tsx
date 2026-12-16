@@ -26,8 +26,9 @@ export default function LeadForm({ source, title, submitLabel = "Send", showMess
   const content = useEditorial("components/forms/lead-form", editorialDefaults);
 
   const isVolunteer = source === "volunteer";
-  const compact = isVolunteer || source === "contact";
-  const phoneRequired = isVolunteer || source === "contact";
+  const isEnquiry = source === "contact" || source === "elemental-enquiry";
+  const compact = isVolunteer || isEnquiry;
+  const phoneRequired = compact;
   const requiredMark = <span className="text-accent" aria-hidden="true"> *</span>;
   const [status, setStatus] = useState<Status>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -106,7 +107,7 @@ export default function LeadForm({ source, title, submitLabel = "Send", showMess
         {errors.email && <p className="mt-1 text-xs text-red-700"><FormattedText value={errors.email.message} /></p>}
       </div>
 
-      {source === "contact" && (
+      {isEnquiry && (
         <div>
           <label className="block text-xs tracking-[0.08em] uppercase text-foreground-soft" htmlFor={`${source}-subject`}>Subject{requiredMark}</label>
           <input id={`${source}-subject`} required className="mt-1 w-full border border-line bg-background px-4 py-2.5 text-sm outline-none focus:border-accent" {...register("subject")} />
@@ -114,7 +115,7 @@ export default function LeadForm({ source, title, submitLabel = "Send", showMess
         </div>
       )}
       <div>
-        <label className="block text-xs tracking-[0.08em] uppercase text-foreground-soft" htmlFor={`${source}-phone`}>{isVolunteer ? <>Mobile Number{requiredMark}</> : source === "contact" ? <>Phone{requiredMark}</> : content.text_6}</label>
+        <label className="block text-xs tracking-[0.08em] uppercase text-foreground-soft" htmlFor={`${source}-phone`}>{isVolunteer ? <>Mobile Number{requiredMark}</> : isEnquiry ? <>Phone{requiredMark}</> : content.text_6}</label>
         <input
           id={`${source}-phone`} type="tel" required={phoneRequired} minLength={phoneRequired ? 7 : undefined} maxLength={20} autoComplete="tel"
           aria-invalid={Boolean(errors.phone)} aria-describedby={errors.phone ? `${source}-phone-error` : undefined}
@@ -148,11 +149,12 @@ export default function LeadForm({ source, title, submitLabel = "Send", showMess
       )}
       {showMessage && !isVolunteer && (
         <div className={compact ? "sm:col-span-2" : undefined}>
-          <label className="block text-xs tracking-[0.08em] uppercase text-foreground-soft" htmlFor={`${source}-message`}><FormattedText value={content.text_7} /></label>
+          <label className="block text-xs tracking-[0.08em] uppercase text-foreground-soft" htmlFor={`${source}-message`}><FormattedText value={content.text_7} />{source === "elemental-enquiry" && requiredMark}</label>
           <textarea
             id={`${source}-message`}
             rows={compact ? 3 : 4}
             className="mt-1 w-full border border-line bg-background px-4 py-2.5 text-sm outline-none focus:border-accent"
+            required={source === "elemental-enquiry"}
             {...register("message")}
           />
           {errors.message && <p className="mt-1 text-xs text-red-700"><FormattedText value={errors.message.message} /></p>}

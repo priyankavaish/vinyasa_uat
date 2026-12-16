@@ -136,7 +136,7 @@ export default function SiteHeader({ pageSettings = {} }: { pageSettings?: PageS
       }`}
       style={{ backgroundColor: transparent ? "transparent" : "#ffffff" }}
     >
-      <div className="site-header-inner mx-auto grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-2.5 sm:px-8">
+      <div className="site-header-inner mx-auto grid max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-2.5 sm:px-8 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Link
           href={content.href_5}
           aria-label={content.aria_label_6}
@@ -161,7 +161,7 @@ export default function SiteHeader({ pageSettings = {} }: { pageSettings?: PageS
 
         <ul
           ref={navRef}
-          className={`hidden items-center justify-center gap-6 text-xs font-semibold tracking-[0.12em] uppercase lg:flex ${
+          className={`hidden items-center justify-center gap-3 text-xs font-semibold tracking-[0.12em] uppercase lg:flex xl:gap-6 ${
             transparent ? "text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]" : "text-black"
           }`}
         >
@@ -185,7 +185,7 @@ export default function SiteHeader({ pageSettings = {} }: { pageSettings?: PageS
         <div className="col-start-3 flex shrink-0 items-center justify-self-end gap-3 lg:col-start-3">
           <Link
             href={content.href_11}
-            className="hidden items-center justify-center px-5 py-2.5 text-xs font-semibold tracking-[0.12em] text-white uppercase transition-all hover:-translate-y-0.5 hover:brightness-110 lg:inline-flex"
+            className="hidden items-center justify-center whitespace-nowrap px-5 py-2.5 text-xs font-semibold tracking-[0.12em] text-white uppercase transition-all hover:-translate-y-0.5 hover:brightness-110 lg:inline-flex"
             style={{ backgroundColor: "#8f3b31", color: "#ffffff", fontSize: "0.8rem" }}
           ><FormattedText value={content.text_12} links={false} /></Link>
           <button
@@ -232,7 +232,7 @@ export default function SiteHeader({ pageSettings = {} }: { pageSettings?: PageS
               <Link
                 href={content.href_20}
                 onClick={() => setOpen(false)}
-                className="inline-flex px-5 py-3 font-semibold text-white"
+                className="inline-flex whitespace-nowrap px-5 py-3 font-semibold text-white"
                 style={{ backgroundColor: "#8f3b31", color: "#ffffff", fontSize: "0.8rem" }}
               ><FormattedText value={content.text_21} links={false} /></Link>
             </li>

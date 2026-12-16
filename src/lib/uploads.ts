@@ -12,4 +12,5 @@ export const CONTENT_TYPE: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   avif: "image/avif",
+  pdf: "application/pdf",
 };

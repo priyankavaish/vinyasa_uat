@@ -4,6 +4,8 @@ import { requireAdminSession } from "@/lib/auth";
 import { UPLOAD_DIR } from "@/lib/uploads";
 import { uploadsBucket } from "@/lib/r2-uploads";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { isLocalDb } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -15,6 +17,7 @@ const EXT: Record<string, string> = {
   "image/webp": "webp",
   "image/gif": "gif",
   "image/avif": "avif",
+  "application/pdf": "pdf",
 };
 
 export async function POST(req: NextRequest) {
@@ -26,18 +29,21 @@ export async function POST(req: NextRequest) {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No file provided." }, { status: 400 });
   }
-  if (file.size > MAX_BYTES) {
-    return NextResponse.json({ error: "Image is still over 4MB after compression — please pick a smaller one." }, { status: 400 });
+  const pdf = file.type === "application/pdf" && form.get("kind") === "resident-artist";
+  if (!pdf && !ALLOWED.includes(file.type)) {
+    return NextResponse.json({ error: "Choose an allowed image or artist PDF." }, { status: 400 });
   }
-  if (!ALLOWED.includes(file.type)) {
-    return NextResponse.json({ error: "Only image files are allowed." }, { status: 400 });
+  if (file.size === 0 || file.size > MAX_BYTES) {
+    return NextResponse.json({ error: "Choose a file up to 4 MB." }, { status: 400 });
   }
-
+  if (pdf && await file.slice(0, 5).text() !== "%PDF-") {
+    return NextResponse.json({ error: "The selected file is not a PDF." }, { status: 400 });
+  }
   const stem = (file.name.replace(/\.[^.]+$/, "") || "image")
     .replace(/[^a-zA-Z0-9._-]/g, "-")
     .toLowerCase()
     .slice(0, 60);
-  const name = `${Date.now()}-${stem}.${EXT[file.type]}`;
+  const name = `${randomUUID()}-${stem}.${EXT[file.type]}`;
 
   // Cloudflare R2 (bound as UPLOADS) when running on Cloudflare Workers.
   const bucket = await uploadsBucket();
@@ -56,7 +62,7 @@ export async function POST(req: NextRequest) {
   // On a serverless host the filesystem is read-only / per-instance, so a file
   // written to disk vanishes and /media/[name] 404s on the next request. Use
   // Vercel Blob when its token is set.
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
+  if (process.env.BLOB_READ_WRITE_TOKEN && !(process.env.NODE_ENV === "development" && isLocalDb())) {
     try {
       const { put } = await import("@vercel/blob");
       const blob = await put(`uploads/${name}`, file, {

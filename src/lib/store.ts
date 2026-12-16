@@ -30,7 +30,7 @@ export type Booking = {
 
 export type Lead = {
   id: string;
-  source: "contact" | "corporate" | "newsletter" | "volunteer" | "artist-escape" | "artist-residence" | "artist-unite" | "organizer" | "stay-enquiry" | "work-from-farm";
+  source: "contact" | "corporate" | "newsletter" | "volunteer" | "artist-escape" | "artist-residence" | "artist-unite" | "elemental-enquiry" | "elemental-application" | "organizer" | "stay-enquiry" | "work-from-farm";
   name: string;
   email: string;
   phone?: string;

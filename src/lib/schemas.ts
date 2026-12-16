@@ -30,7 +30,7 @@ export const bookingRequestSchema = z.object({
 export type BookingRequest = z.infer<typeof bookingRequestSchema>;
 
 export const leadSchema = z.object({
-  source: z.enum(["contact", "corporate", "newsletter", "volunteer", "artist-escape", "artist-residence", "artist-unite", "organizer", "stay-enquiry", "work-from-farm"]),
+  source: z.enum(["contact", "corporate", "newsletter", "volunteer", "artist-escape", "artist-residence", "artist-unite", "elemental-enquiry", "elemental-application", "organizer", "stay-enquiry", "work-from-farm"]),
   name: z.string({ error: "Please enter your name." }).trim().max(121, "Please keep your name under 122 characters."),
   email: z.string({ error: "Please enter your email address." }).trim().min(1, "Please enter your email address.").email("Please enter a valid email address, like name@example.com.").max(150, "Please keep your email address under 151 characters."),
   phone: z
@@ -61,19 +61,22 @@ export const leadSchema = z.object({
   volunteeringType: z.string().trim().max(100).optional().or(z.literal("")),
 }).superRefine((data, ctx) => {
   const required = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  const elementalApplication = data.source === "elemental-application";
+  const artistApplication = elementalApplication || data.source === "artist-residence" || data.source === "artist-unite";
   if (data.name.length < 2) {
-    const field = (data.source === "volunteer" || data.source === "artist-residence" || data.source === "artist-unite") ? "first name" : "name";
+    const field = (data.source === "volunteer" || artistApplication) ? "first name" : "name";
     required("name", data.name ? `Please enter at least 2 characters for your ${field}.` : `Please enter your ${field}.`);
   }
-  if (data.source === "contact") {
+  if (data.source === "contact" || data.source === "elemental-enquiry") {
     if (!data.subject) required("subject", "Please enter a subject.");
     if (!data.phone || data.phone.replace(/[^0-9]/g, "").length < 7) required("phone", "Please enter a valid phone number.");
   }
-  if (data.source === "artist-residence" || data.source === "artist-unite") {
+  if (data.source === "elemental-enquiry" && !data.message) required("message", "Please enter your enquiry.");
+  if (artistApplication) {
     if (!data.phone || data.phone.replace(/[^0-9]/g, "").length < 7) required("phone", "Please enter a valid phone number.");
-    if (!data.artPractice) required("artPractice", data.source === "artist-unite" ? "Please enter your artform." : "Please select your art practice.");
+    if (!data.artPractice) required("artPractice", data.source !== "artist-residence" ? "Please enter your artform." : "Please select your art practice.");
     if (!data.portfolio || !z.string().url().safeParse(data.portfolio).success || !/^https?:\/\//i.test(data.portfolio)) required("portfolio", "Please enter a valid portfolio link, starting with https://.");
-    if (data.source === "artist-unite" && !data.lastName) required("lastName", "Please enter your last name.");
+    if (data.source !== "artist-residence" && !data.lastName) required("lastName", "Please enter your last name.");
     if (data.source === "artist-residence" && !data.country) required("country", "Please select your country.");
     if (data.source === "artist-residence" && !data.researchInquiry) required("researchInquiry", "Please briefly describe your research or enquiry.");
   }

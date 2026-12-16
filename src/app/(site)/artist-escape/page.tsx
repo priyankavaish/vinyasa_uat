@@ -1,4 +1,5 @@
 
+import Link from "next/link";
 import FormattedText from "@/components/editorial/formatted-text";
 import { pageSeoMetadata } from "@/lib/editorial/seo";
 import { defaults as editorialDefaults } from "@/lib/editorial/defaults/app__site__artist_escape_page";
@@ -43,6 +44,9 @@ export default async function ArtistEscapePage() {
       />
 
       <ArtistOfferings escapeImage={content.vision_image} />
+      <div className="mx-auto max-w-5xl px-5 pb-8 text-center sm:px-8">
+        <Link href="/elemental" className="btn btn-outline">Explore the Elemental residency</Link>
+      </div>
 
       <ArtistEscapeApplicationForm>
         <p className="text-[0.8125rem] font-semibold uppercase tracking-[0.18em] text-accent">Apply for Artist Escape</p>

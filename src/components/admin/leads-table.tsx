@@ -9,7 +9,13 @@ import type { ArtistReviewStatus } from "@/lib/artist-escape-booking";
 import type { Lead } from "@/lib/store";
 import Pager, { paginate } from "@/components/admin/pager";
 
-const SOURCES = ["all", "contact", "volunteer", "corporate", "newsletter", "artist-escape", "artist-residence", "artist-unite", "organizer", "stay-enquiry", "work-from-farm"] as const;
+const SOURCES = ["all", "contact", "volunteer", "corporate", "newsletter", "artist-escape", "artist-residence", "artist-unite", "elemental-enquiry", "elemental-application", "organizer", "stay-enquiry", "work-from-farm"] as const;
+
+const sourceLabels: Record<string, string> = {
+  "work-from-farm": "Work from Farm",
+  "elemental-enquiry": "Elemental enquiry",
+  "elemental-application": "Elemental application",
+};
 
 export default function LeadsTable({ leads, replies = [], artistReviewStatuses = {} }: { leads: Lead[]; replies?: EnquiryReply[]; artistReviewStatuses?: Record<string, ArtistReviewStatus> }) {
   const router = useRouter();
@@ -38,7 +44,7 @@ export default function LeadsTable({ leads, replies = [], artistReviewStatuses =
                 : "border-line bg-white text-foreground-soft"
             }`}
           >
-            {s === "work-from-farm" ? "Work from Farm" : s}
+            {sourceLabels[s] ?? s}
           </button>
         ))}
       </div>
@@ -71,7 +77,7 @@ export default function LeadsTable({ leads, replies = [], artistReviewStatuses =
                     >
                       <td className="px-4 py-3 font-medium">{l.name}</td>
                       <td className="px-4 py-3 capitalize">
-                        {l.source === "work-from-farm" ? "Work from Farm" : l.source}
+                        {sourceLabels[l.source] ?? l.source}
                         {l.source === "artist-escape" && (
                           <span className="mt-1 block w-fit rounded-full border border-line px-2 py-0.5 text-xs font-semibold text-foreground">
                             {status}
@@ -91,7 +97,7 @@ export default function LeadsTable({ leads, replies = [], artistReviewStatuses =
                         <td colSpan={5} className="px-4 py-4">
                           <dl className="grid gap-3 sm:grid-cols-2">
                             <Detail label="Name" value={l.name} />
-                            <Detail label="Source" value={l.source === "work-from-farm" ? "Work from Farm" : l.source} />
+                            <Detail label="Source" value={sourceLabels[l.source] ?? l.source} />
                             <Detail label="Email" value={<a href={`mailto:${l.email}`} className="text-accent underline">{l.email}</a>} />
                             <Detail label="Phone" value={l.phone ? <a href={`tel:${l.phone}`} className="text-accent underline">{l.phone}</a> : "—"} />
                             <Detail label="Received" value={new Date(l.createdAt).toLocaleString("en-IN")} />

@@ -31,6 +31,7 @@ export async function GET(
       headers: {
         "Content-Type": object.httpMetadata?.contentType || type,
         "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }
@@ -41,6 +42,7 @@ export async function GET(
       headers: {
         "Content-Type": type,
         "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch {
