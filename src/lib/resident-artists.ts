@@ -35,5 +35,5 @@ export type ResidentArtist = ResidentArtistInput & {
 };
 
 export function artistHref(artist: ResidentArtist) {
-  return artist.slug ? "/elemental/artists/" + artist.slug : artist.href;
+  return artist.slug ? "/elemental#artist-" + artist.slug : artist.href;
 }

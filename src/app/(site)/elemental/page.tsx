@@ -9,7 +9,9 @@ import ResidentArtistsCarousel from "@/components/sections/resident-artists-caro
 import { Icon } from "@/components/ui/icon";
 import SectionEyebrow from "@/components/ui/section-eyebrow";
 import { defaults } from "@/lib/editorial/defaults/elemental";
-import { artistHref, residentCohorts, type ResidentArtist } from "@/lib/resident-artists";
+import ArtistProfile from "@/components/sections/artist-profile";
+import ArtistProfileDialog, { ArtistProfileButton, ArtistProfileFromAddress } from "@/components/sections/artist-profile-dialog";
+import { residentCohorts, type ResidentArtist } from "@/lib/resident-artists";
 import { getResidentArtists } from "@/lib/resident-artists-store";
 import { pageSeoMetadata } from "@/lib/editorial/seo";
 import { getEditorial } from "@/lib/editorial/server";
@@ -54,7 +56,7 @@ function SectionCopy({ paragraphs, highlights }: Copy) {
 }
 
 function ArtistCard({ artist }: { artist: ResidentArtist }) {
-  const href = artistHref(artist);
+  const href = artist.href;
   return (
     <div className="flex h-36 items-start gap-4 overflow-hidden border border-line bg-surface p-4">
       {artist.image && (
@@ -65,7 +67,9 @@ function ArtistCard({ artist }: { artist: ResidentArtist }) {
       <div className="min-w-0">
         <h3 className="truncate font-display text-xl italic"><FormattedText value={artist.name} links={false} /></h3>
         <p className="mt-1 line-clamp-2 text-sm text-foreground-soft"><FormattedText value={artist.role} /></p>
-        {href && /^(?:https?:\/\/|\/(?![/\\]))/i.test(href) && (
+        {artist.slug ? (
+          <ArtistProfileButton slug={artist.slug}>View artist profile<span className="sr-only">: <FormattedText value={artist.name} links={false} /></span></ArtistProfileButton>
+        ) : href && /^(?:https?:\/\/|\/(?![/\\]))/i.test(href) && (
           <a href={href} className="mt-2 inline-block text-sm text-accent underline">View artist profile<span className="sr-only">: <FormattedText value={artist.name} links={false} /></span></a>
         )}
       </div>
@@ -205,7 +209,7 @@ export default async function ElementalPage() {
       </section>
 
       <FamilyBookshelf
-        section={{ id: "meet-the-curators", title: "Meet the curators" }}
+        section={{ id: "meet-the-facilitators", title: "Meet the facilitators" }}
         members={content.curators.map(({ name, role, image, paragraphs }) => {
           const [blurb = "", ...rest] = paragraphs.filter(Boolean);
           return { name, role, photo: image, framedPhoto: true, blurb, paragraphs: rest, since: "" };
@@ -227,6 +231,13 @@ export default async function ElementalPage() {
             </section>
           ))}
         </div>
+        {/* Profiles sit outside the carousel: its hidden slides are inert, and a dialog inside one could not open. */}
+        {directory.artists.filter(artist => artist.slug).map(artist => (
+          <ArtistProfileDialog key={artist.id} slug={artist.slug} label={residentCohorts.find(cohort => cohort.id === artist.cohort)?.title ?? "Resident artist"}>
+            <ArtistProfile artist={artist} titleId={"artist-" + artist.slug + "-title"} />
+          </ArtistProfileDialog>
+        ))}
+        <ArtistProfileFromAddress />
       </div>
 
       <div className="bg-clay-surface">
